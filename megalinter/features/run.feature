@@ -39,6 +39,12 @@ Feature: Run function
     When the run function is called
     Then mega-linter-runner should be executed via npx package mode
 
+  Scenario: Fix PR working directory logging is sanitized
+    Given fix mode is enabled
+    And the working directory contains newline characters
+    When the run function is called
+    Then fix PR working directory logs should be sanitized
+
   Scenario: Docker image cache hit
     Given docker image caching is enabled
     And a cached docker image tarball exists

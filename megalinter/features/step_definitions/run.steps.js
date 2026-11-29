@@ -57,11 +57,13 @@ let npxExecCalled = false;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let capturedExecOptions = null;
 let capturedNpxArgs = [];
+let capturedLogs = [];
 (0, cucumber_1.Before)(function () {
     sandbox = sinon.createSandbox();
     capturedExecOptions = null;
     npxExecCalled = false;
     capturedNpxArgs = [];
+    capturedLogs = [];
     // Reset docker caching state
     dockerLoadCalled = false;
     dockerPullCalled = false;
@@ -109,6 +111,9 @@ let capturedNpxArgs = [];
         return mockToolRunner;
     });
     sandbox.stub(tl, "setResult");
+    sandbox.stub(console, "log").callsFake((...args) => {
+        capturedLogs.push(args.map((arg) => String(arg)).join(" "));
+    });
     const getVariableStub = sandbox.stub(tl, "getVariable");
     getVariableStub.returns("");
     getVariableStub.withArgs("Pipeline.Workspace").returns("/tmp/test-workspace");
@@ -177,6 +182,13 @@ let capturedNpxArgs = [];
 });
 (0, cucumber_1.Given)("PR comments are disabled", async function () {
     getBoolInputStub.withArgs("enablePRComments").returns(false);
+});
+(0, cucumber_1.Given)("fix mode is enabled", async function () {
+    getBoolInputStub.withArgs("fix").returns(true);
+});
+(0, cucumber_1.Given)("the working directory contains newline characters", async function () {
+    const getVariable = tl.getVariable;
+    getVariable.withArgs("Build.SourcesDirectory").returns("/tmp/test\nsource");
 });
 (0, cucumber_1.When)("the run function is called", async function () {
     try {
@@ -283,4 +295,10 @@ let capturedNpxArgs = [];
 (0, cucumber_1.Then)("mega-linter-runner should be executed via npx package mode", function () {
     assert.ok(npxExecCalled, "Expected npx exec to be called, but it was not.");
     assert.deepStrictEqual(capturedNpxArgs.slice(0, 4), ["--yes", "--package", "mega-linter-runner", "mega-linter-runner"], "Expected npx to run mega-linter-runner through --package mode.");
+});
+(0, cucumber_1.Then)("fix PR working directory logs should be sanitized", function () {
+    const startLog = capturedLogs.find((log) => log.includes("Starting handleFixPullRequest with workingDir:"));
+    assert.ok(startLog, "Expected fix PR start log to be emitted.");
+    assert.ok(!startLog.includes("\n") && !startLog.includes("\r"), "Expected fix PR start log to not contain newline characters.");
+    assert.ok(startLog.includes("Starting handleFixPullRequest with workingDir: /tmp/test source"), `Expected sanitized working directory in log, but got: ${startLog}`);
 });
