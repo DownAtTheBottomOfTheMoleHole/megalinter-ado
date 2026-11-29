@@ -56,10 +56,12 @@ let getBoolInputStub;
 let npxExecCalled = false;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let capturedExecOptions = null;
+let capturedNpxArgs = [];
 (0, cucumber_1.Before)(function () {
     sandbox = sinon.createSandbox();
     capturedExecOptions = null;
     npxExecCalled = false;
+    capturedNpxArgs = [];
     // Reset docker caching state
     dockerLoadCalled = false;
     dockerPullCalled = false;
@@ -86,6 +88,7 @@ let capturedExecOptions = null;
                 if (tool === "npx") {
                     capturedExecOptions = options;
                     npxExecCalled = true;
+                    capturedNpxArgs = [...collectedArgs];
                 }
                 if (tool === "docker") {
                     if (collectedArgs.includes("load")) {
@@ -167,6 +170,13 @@ let capturedExecOptions = null;
 });
 (0, cucumber_1.Given)("lint changed files only is disabled", async function () {
     getBoolInputStub.withArgs("lintChangedFilesOnly").returns(false);
+});
+(0, cucumber_1.Given)("this is a pull request build", async function () {
+    const getVariable = tl.getVariable;
+    getVariable.withArgs("Build.Reason").returns("PullRequest");
+});
+(0, cucumber_1.Given)("PR comments are disabled", async function () {
+    getBoolInputStub.withArgs("enablePRComments").returns(false);
 });
 (0, cucumber_1.When)("the run function is called", async function () {
     try {
@@ -263,4 +273,14 @@ let capturedExecOptions = null;
 });
 (0, cucumber_1.Then)("the cache load should fail with a warning", function () {
     assert.strictEqual(dockerLoadCalled, true, "Expected docker load to be called, but it was not.");
+});
+(0, cucumber_1.Then)("PR comment reporter environment variables should not be set", function () {
+    assert.ok(capturedExecOptions, "Expected exec options to be captured.");
+    assert.ok(capturedExecOptions.env, "Expected env to be captured.");
+    assert.strictEqual(capturedExecOptions.env["AZURE_COMMENT_REPORTER"], undefined, "Expected AZURE_COMMENT_REPORTER to be unset when PR comments are disabled.");
+    assert.strictEqual(capturedExecOptions.env["SYSTEM_ACCESSTOKEN"], undefined, "Expected SYSTEM_ACCESSTOKEN to be unset when PR comments are disabled.");
+});
+(0, cucumber_1.Then)("mega-linter-runner should be executed via npx package mode", function () {
+    assert.ok(npxExecCalled, "Expected npx exec to be called, but it was not.");
+    assert.deepStrictEqual(capturedNpxArgs.slice(0, 4), ["--yes", "--package", "mega-linter-runner", "mega-linter-runner"], "Expected npx to run mega-linter-runner through --package mode.");
 });

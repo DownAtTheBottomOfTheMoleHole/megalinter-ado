@@ -382,6 +382,8 @@ jobs:
 
       - name: Generate Release Notes
         id: release_notes
+        env:
+          CHANGELOG: ${{ steps.tag_version.outputs.changelog }}
         run: |
           echo "## What's New in ${{ steps.tag_version.outputs.new_tag }}" > release_notes.md
           echo "" >> release_notes.md
@@ -400,7 +402,7 @@ jobs:
           echo "Install from the [Azure DevOps Marketplace](https://marketplace.visualstudio.com/items?itemName=${{ secrets.PUBLISHERID }}.${{ secrets.PUBLIC_EXTENSIONID }})" >> release_notes.md
           echo "" >> release_notes.md
           echo "### 📝 Changelog" >> release_notes.md
-          echo "${{ steps.tag_version.outputs.changelog }}" >> release_notes.md
+          printf '%s\n' "$CHANGELOG" >> release_notes.md
           echo "" >> release_notes.md
           echo "---" >> release_notes.md
           echo "" >> release_notes.md
