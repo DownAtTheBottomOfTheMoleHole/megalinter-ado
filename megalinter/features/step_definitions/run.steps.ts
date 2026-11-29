@@ -27,12 +27,14 @@ let npxExecCalled: boolean = false;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let capturedExecOptions: any = null;
 let capturedNpxArgs: string[] = [];
+let capturedLogs: string[] = [];
 
 Before(function () {
   sandbox = sinon.createSandbox();
   capturedExecOptions = null;
   npxExecCalled = false;
   capturedNpxArgs = [];
+  capturedLogs = [];
 
   // Reset docker caching state
   dockerLoadCalled = false;
@@ -82,6 +84,9 @@ Before(function () {
   });
 
   sandbox.stub(tl, "setResult");
+  sandbox.stub(console, "log").callsFake((...args: unknown[]) => {
+    capturedLogs.push(args.map((arg) => String(arg)).join(" "));
+  });
 
   const getVariableStub = sandbox.stub(tl, "getVariable");
   getVariableStub.returns("");
@@ -168,6 +173,15 @@ Given("this is a pull request build", async function () {
 
 Given("PR comments are disabled", async function () {
   getBoolInputStub.withArgs("enablePRComments").returns(false);
+});
+
+Given("fix mode is enabled", async function () {
+  getBoolInputStub.withArgs("fix").returns(true);
+});
+
+Given("the working directory contains newline characters", async function () {
+  const getVariable = tl.getVariable as sinon.SinonStub;
+  getVariable.withArgs("Build.SourcesDirectory").returns("/tmp/test\nsource");
 });
 
 When("the run function is called", async function () {
@@ -360,5 +374,20 @@ Then("mega-linter-runner should be executed via npx package mode", function () {
     capturedNpxArgs.slice(0, 4),
     ["--yes", "--package", "mega-linter-runner", "mega-linter-runner"],
     "Expected npx to run mega-linter-runner through --package mode.",
+  );
+});
+
+Then("fix PR working directory logs should be sanitized", function () {
+  const startLog = capturedLogs.find((log) =>
+    log.includes("Starting handleFixPullRequest with workingDir:"),
+  );
+  assert.ok(startLog, "Expected fix PR start log to be emitted.");
+  assert.ok(
+    !startLog.includes("\n") && !startLog.includes("\r"),
+    "Expected fix PR start log to not contain newline characters.",
+  );
+  assert.ok(
+    startLog.includes("Starting handleFixPullRequest with workingDir: /tmp/test source"),
+    `Expected sanitized working directory in log, but got: ${startLog}`,
   );
 });

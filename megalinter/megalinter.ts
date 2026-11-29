@@ -188,7 +188,9 @@ async function handleFixPullRequest(
   workingDir: string,
   isPullRequest: boolean,
 ): Promise<void> {
-  console.log("Starting handleFixPullRequest with workingDir:", workingDir);
+  console.log(
+    `Starting handleFixPullRequest with workingDir: ${sanitizeForLog(workingDir)}`,
+  );
   const createPR = tl.getBoolInput("createFixPR");
   console.log("createFixPR input:", createPR);
   if (!createPR) {
@@ -204,7 +206,7 @@ async function handleFixPullRequest(
   }
 
   // Check if there are any changes to commit
-  console.log("Checking for git changes in:", workingDir);
+  console.log(`Checking for git changes in: ${sanitizeForLog(workingDir)}`);
   const statusResult = tl.execSync("git", ["status", "--porcelain"], {
     cwd: workingDir,
   });
