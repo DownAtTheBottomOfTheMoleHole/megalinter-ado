@@ -28,6 +28,17 @@ Feature: Run function
     When the run function is called
     Then VALIDATE_ALL_CODEBASE environment variable should not be set
 
+  Scenario: PR comments remain disabled for pull request builds when not enabled
+    Given this is a pull request build
+    And PR comments are disabled
+    When the run function is called
+    Then PR comment reporter environment variables should not be set
+
+  Scenario: npx execution is package-pinned
+    Given the input parameters are valid
+    When the run function is called
+    Then mega-linter-runner should be executed via npx package mode
+
   Scenario: Docker image cache hit
     Given docker image caching is enabled
     And a cached docker image tarball exists

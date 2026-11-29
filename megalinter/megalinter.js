@@ -39,6 +39,51 @@ const tl = require("azure-pipelines-task-lib/task");
 const https = __importStar(require("https"));
 const http = __importStar(require("http"));
 const path = __importStar(require("path"));
+function sanitizeForLog(value) {
+    return String(value).replace(/[\r\n]+/g, " ");
+}
+function forwardMegaLinterLine(line, isError = false) {
+    const safeLine = `[MegaLinter] ${sanitizeForLog(line)}`;
+    if (isError) {
+        console.error(safeLine);
+        return;
+    }
+    console.log(safeLine);
+}
+function isSensitiveFileForFixPR(filePath) {
+    const normalizedPath = filePath.replace(/\\/g, "/").toLowerCase();
+    return (normalizedPath.endsWith("/.npmrc") ||
+        normalizedPath === ".npmrc" ||
+        normalizedPath.endsWith("/.pypirc") ||
+        normalizedPath === ".pypirc" ||
+        normalizedPath.endsWith("/.netrc") ||
+        normalizedPath === ".netrc" ||
+        normalizedPath.endsWith("/.git-credentials") ||
+        normalizedPath === ".git-credentials");
+}
+function stageSafeFixChanges(workingDir) {
+    const changedFilesResult = tl.execSync("git", ["ls-files", "-m", "-d", "-z"], {
+        cwd: workingDir,
+    });
+    if (changedFilesResult.code !== 0) {
+        tl.warning(`Failed to list changed files for staging: ${sanitizeForLog(changedFilesResult.stderr)}`);
+        return 0;
+    }
+    const changedFiles = changedFilesResult.stdout
+        .split("\0")
+        .filter((file) => file);
+    const filesToStage = changedFiles.filter((file) => {
+        if (isSensitiveFileForFixPR(file)) {
+            tl.warning(`Skipping sensitive file from auto-fix commit: ${file}`);
+            return false;
+        }
+        return true;
+    });
+    filesToStage.forEach((file) => {
+        tl.execSync("git", ["add", "--", file], { cwd: workingDir });
+    });
+    return filesToStage.length;
+}
 // PR description template for fix PRs
 const PR_DESCRIPTION_TEMPLATE = `# What?
 
@@ -124,20 +169,20 @@ async function createFixPullRequest(sourceBranch, targetBranch, title, descripti
                         resolve(true);
                     }
                     else {
-                        console.log(`Failed to create PR: ${res.statusCode} - ${data}`);
+                        console.log(`Failed to create PR: ${res.statusCode} - ${sanitizeForLog(data)}`);
                         resolve(false);
                     }
                 });
             });
             req.on("error", (err) => {
-                console.log(`Error creating PR: ${err.message}`);
+                console.log(`Error creating PR: ${sanitizeForLog(err.message)}`);
                 resolve(false);
             });
             req.write(JSON.stringify(prPayload));
             req.end();
         }
         catch (err) {
-            console.log(`Exception creating PR: ${err}`);
+            console.log(`Exception creating PR: ${sanitizeForLog(err)}`);
             resolve(false);
         }
     });
@@ -162,7 +207,7 @@ async function handleFixPullRequest(workingDir, isPullRequest) {
     const statusResult = tl.execSync("git", ["status", "--porcelain"], {
         cwd: workingDir,
     });
-    console.log("Git status result - code:", statusResult.code, "stdout:", statusResult.stdout, "stderr:", statusResult.stderr);
+    console.log("Git status result - code:", statusResult.code, "stdout:", sanitizeForLog(statusResult.stdout), "stderr:", sanitizeForLog(statusResult.stderr));
     if (!statusResult.stdout || !statusResult.stdout.trim()) {
         console.log("No fixes to commit - working directory is clean");
         return;
@@ -196,18 +241,22 @@ async function handleFixPullRequest(workingDir, isPullRequest) {
         cwd: workingDir,
     });
     if (checkoutResult.code !== 0) {
-        tl.warning(`Failed to create fix branch: ${checkoutResult.stderr}`);
+        tl.warning(`Failed to create fix branch: ${sanitizeForLog(checkoutResult.stderr)}`);
         return;
     }
-    // Stage all changes
-    tl.execSync("git", ["add", "-A"], { cwd: workingDir });
+    // Stage tracked, non-sensitive changes only
+    const stagedFiles = stageSafeFixChanges(workingDir);
+    if (stagedFiles === 0) {
+        tl.warning("No non-sensitive tracked changes available to commit for fix PR creation.");
+        return;
+    }
     // Commit with conventional commit message
     const commitMessage = "fix(lint): apply MegaLinter auto-fixes";
     const commitResult = tl.execSync("git", ["commit", "-m", commitMessage], {
         cwd: workingDir,
     });
     if (commitResult.code !== 0) {
-        tl.warning(`Failed to commit fixes: ${commitResult.stderr}`);
+        tl.warning(`Failed to commit fixes: ${sanitizeForLog(commitResult.stderr)}`);
         return;
     }
     // Push the branch using the System.AccessToken via environment variable
@@ -223,7 +272,7 @@ async function handleFixPullRequest(workingDir, isPullRequest) {
         },
     });
     if (pushResult.code !== 0) {
-        tl.warning(`Failed to push fixes: ${pushResult.stderr}`);
+        tl.warning(`Failed to push fixes: ${sanitizeForLog(pushResult.stderr)}`);
         return;
     }
     console.log(`✅ Pushed fixes to branch: ${fixBranchName}`);
@@ -260,7 +309,6 @@ function validateDockerCachePath(cachePath) {
     const normalizedPath = path.normalize(cachePath);
     // Get Azure DevOps variables
     const workspace = tl.getVariable("Pipeline.Workspace");
-    const sourcesDirectory = tl.getVariable("Build.SourcesDirectory");
     const agentTempDirectory = tl.getVariable("Agent.TempDirectory");
     // Ensure the path is absolute or make it relative to a safe location
     // Azure DevOps variables like $(Pipeline.Workspace) are already absolute
@@ -269,18 +317,13 @@ function validateDockerCachePath(cachePath) {
         absolutePath = normalizedPath;
     }
     else {
-        // Make relative paths relative to Pipeline.Workspace or a safe default
-        const safeBase = workspace || "/tmp";
+        // Make relative paths relative to Pipeline.Workspace or Agent.TempDirectory
+        const safeBase = workspace || agentTempDirectory || process.cwd();
         absolutePath = path.join(safeBase, normalizedPath);
     }
     // Additional validation: ensure path is within expected boundaries
-    // Allow paths under workspace, sources directory, temp directory, or /tmp
-    const allowedPrefixes = [
-        workspace,
-        sourcesDirectory,
-        agentTempDirectory,
-        "/tmp",
-    ].filter((p) => p);
+    // Allow only paths under workspace or agent temp directory
+    const allowedPrefixes = [workspace, agentTempDirectory].filter((p) => p);
     const isWithinAllowedPath = allowedPrefixes.some((prefix) => {
         const relative = path.relative(prefix, absolutePath);
         // Path is contained if the relative path doesn't start with ".." and is not absolute
@@ -310,11 +353,11 @@ async function run() {
         // Check if this is a pull request build
         const buildReason = tl.getVariable("Build.Reason");
         const isPullRequest = buildReason === "PullRequest";
-        // Get PR comment reporter setting (defaults to true for PR builds)
+        // Get PR comment reporter setting
         const enablePRComments = tl.getBoolInput("enablePRComments");
-        const shouldEnablePRComments = enablePRComments || isPullRequest;
-        if (isPullRequest) {
-            console.log("Pull Request build detected - PR comments will be enabled");
+        const shouldEnablePRComments = enablePRComments;
+        if (isPullRequest && !shouldEnablePRComments) {
+            console.log("Pull Request build detected - PR comments are disabled");
         }
         // Determine the full Docker image name with tag
         let dockerImageName;
@@ -370,11 +413,11 @@ async function run() {
         let dockerCacheTarball = null;
         if (cacheDockerImage) {
             const dockerCachePathInput = tl.getInput("dockerCachePath") ||
-                `${tl.getVariable("Pipeline.Workspace") || "/tmp"}/docker-cache`;
+                `${tl.getVariable("Pipeline.Workspace") || tl.getVariable("Agent.TempDirectory") || process.cwd()}/docker-cache`;
             // Validate and sanitize the cache path
             dockerCachePath = validateDockerCachePath(dockerCachePathInput);
             if (!dockerCachePath) {
-                tl.setResult(tl.TaskResult.Failed, `Invalid Docker cache path: ${dockerCachePathInput}. Path must be within allowed directories (Pipeline.Workspace, Build.SourcesDirectory, Agent.TempDirectory, or /tmp) and must not contain path traversal sequences.`);
+                tl.setResult(tl.TaskResult.Failed, `Invalid Docker cache path: ${dockerCachePathInput}. Path must be within allowed directories (Pipeline.Workspace or Agent.TempDirectory) and must not contain path traversal sequences.`);
                 return;
             }
             // Use a tarball name that is specific to the MegaLinter image (flavor + release)
@@ -453,7 +496,7 @@ async function run() {
         const npxPackage = runnerVersion === "latest"
             ? "mega-linter-runner"
             : `mega-linter-runner@${runnerVersion}`;
-        console.log(`Running: npx ${npxPackage} ${args.join(" ")}`);
+        console.log(`Running: npx --yes --package ${npxPackage} mega-linter-runner ${args.join(" ")}`);
         // Build environment variables for the mega-linter-runner process
         const execEnv = { ...process.env };
         // Enable Azure DevOps PR comment reporter when in PR context
@@ -495,12 +538,20 @@ async function run() {
         }
         // Use async exec for real-time streaming output
         const npxTool = tl.tool("npx");
-        npxTool.arg([npxPackage, ...args]);
+        npxTool.arg(["--yes", "--package", npxPackage, "mega-linter-runner", ...args]);
         const resultCode = await npxTool.exec({
             failOnStdErr: false,
-            silent: false,
+            silent: true,
             ignoreReturnCode: true,
             env: execEnv,
+            listeners: {
+                stdline: (line) => {
+                    forwardMegaLinterLine(line);
+                },
+                errline: (line) => {
+                    forwardMegaLinterLine(line, true);
+                },
+            },
         });
         console.log(`MegaLinter execution completed with exit code: ${resultCode}`);
         // Publish reports as artifact if path is set

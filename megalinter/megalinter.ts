@@ -5,6 +5,62 @@ import * as https from "https";
 import * as http from "http";
 import * as path from "path";
 
+function sanitizeForLog(value: unknown): string {
+  return String(value).replace(/[\r\n]+/g, " ");
+}
+
+function forwardMegaLinterLine(line: string, isError = false): void {
+  const safeLine = `[MegaLinter] ${sanitizeForLog(line)}`;
+  if (isError) {
+    console.error(safeLine);
+    return;
+  }
+  console.log(safeLine);
+}
+
+function isSensitiveFileForFixPR(filePath: string): boolean {
+  const normalizedPath = filePath.replace(/\\/g, "/").toLowerCase();
+  return (
+    normalizedPath.endsWith("/.npmrc") ||
+    normalizedPath === ".npmrc" ||
+    normalizedPath.endsWith("/.pypirc") ||
+    normalizedPath === ".pypirc" ||
+    normalizedPath.endsWith("/.netrc") ||
+    normalizedPath === ".netrc" ||
+    normalizedPath.endsWith("/.git-credentials") ||
+    normalizedPath === ".git-credentials"
+  );
+}
+
+function stageSafeFixChanges(workingDir: string): number {
+  const changedFilesResult = tl.execSync("git", ["ls-files", "-m", "-d", "-z"], {
+    cwd: workingDir,
+  });
+  if (changedFilesResult.code !== 0) {
+    tl.warning(
+      `Failed to list changed files for staging: ${sanitizeForLog(changedFilesResult.stderr)}`,
+    );
+    return 0;
+  }
+
+  const changedFiles = changedFilesResult.stdout
+    .split("\0")
+    .filter((file) => file);
+  const filesToStage = changedFiles.filter((file) => {
+    if (isSensitiveFileForFixPR(file)) {
+      tl.warning(`Skipping sensitive file from auto-fix commit: ${file}`);
+      return false;
+    }
+    return true;
+  });
+
+  filesToStage.forEach((file) => {
+    tl.execSync("git", ["add", "--", file], { cwd: workingDir });
+  });
+
+  return filesToStage.length;
+}
+
 // PR description template for fix PRs
 const PR_DESCRIPTION_TEMPLATE = `# What?
 
@@ -102,7 +158,9 @@ async function createFixPullRequest(
               console.log(`   PR #${pr.pullRequestId}: ${pr.title}`);
               resolve(true);
             } else {
-              console.log(`Failed to create PR: ${res.statusCode} - ${data}`);
+              console.log(
+                `Failed to create PR: ${res.statusCode} - ${sanitizeForLog(data)}`,
+              );
               resolve(false);
             }
           });
@@ -110,14 +168,14 @@ async function createFixPullRequest(
       );
 
       req.on("error", (err) => {
-        console.log(`Error creating PR: ${err.message}`);
+        console.log(`Error creating PR: ${sanitizeForLog(err.message)}`);
         resolve(false);
       });
 
       req.write(JSON.stringify(prPayload));
       req.end();
     } catch (err) {
-      console.log(`Exception creating PR: ${err}`);
+      console.log(`Exception creating PR: ${sanitizeForLog(err)}`);
       resolve(false);
     }
   });
@@ -154,9 +212,9 @@ async function handleFixPullRequest(
     "Git status result - code:",
     statusResult.code,
     "stdout:",
-    statusResult.stdout,
+    sanitizeForLog(statusResult.stdout),
     "stderr:",
-    statusResult.stderr,
+    sanitizeForLog(statusResult.stderr),
   );
 
   if (!statusResult.stdout || !statusResult.stdout.trim()) {
@@ -201,12 +259,20 @@ async function handleFixPullRequest(
   });
 
   if (checkoutResult.code !== 0) {
-    tl.warning(`Failed to create fix branch: ${checkoutResult.stderr}`);
+    tl.warning(
+      `Failed to create fix branch: ${sanitizeForLog(checkoutResult.stderr)}`,
+    );
     return;
   }
 
-  // Stage all changes
-  tl.execSync("git", ["add", "-A"], { cwd: workingDir });
+  // Stage tracked, non-sensitive changes only
+  const stagedFiles = stageSafeFixChanges(workingDir);
+  if (stagedFiles === 0) {
+    tl.warning(
+      "No non-sensitive tracked changes available to commit for fix PR creation.",
+    );
+    return;
+  }
 
   // Commit with conventional commit message
   const commitMessage = "fix(lint): apply MegaLinter auto-fixes";
@@ -215,7 +281,7 @@ async function handleFixPullRequest(
   });
 
   if (commitResult.code !== 0) {
-    tl.warning(`Failed to commit fixes: ${commitResult.stderr}`);
+    tl.warning(`Failed to commit fixes: ${sanitizeForLog(commitResult.stderr)}`);
     return;
   }
 
@@ -237,7 +303,7 @@ async function handleFixPullRequest(
   );
 
   if (pushResult.code !== 0) {
-    tl.warning(`Failed to push fixes: ${pushResult.stderr}`);
+    tl.warning(`Failed to push fixes: ${sanitizeForLog(pushResult.stderr)}`);
     return;
   }
 
@@ -302,7 +368,6 @@ function validateDockerCachePath(cachePath: string): string | null {
 
   // Get Azure DevOps variables
   const workspace = tl.getVariable("Pipeline.Workspace");
-  const sourcesDirectory = tl.getVariable("Build.SourcesDirectory");
   const agentTempDirectory = tl.getVariable("Agent.TempDirectory");
 
   // Ensure the path is absolute or make it relative to a safe location
@@ -311,19 +376,16 @@ function validateDockerCachePath(cachePath: string): string | null {
   if (path.isAbsolute(normalizedPath)) {
     absolutePath = normalizedPath;
   } else {
-    // Make relative paths relative to Pipeline.Workspace or a safe default
-    const safeBase = workspace || "/tmp";
+    // Make relative paths relative to Pipeline.Workspace or Agent.TempDirectory
+    const safeBase = workspace || agentTempDirectory || process.cwd();
     absolutePath = path.join(safeBase, normalizedPath);
   }
 
   // Additional validation: ensure path is within expected boundaries
-  // Allow paths under workspace, sources directory, temp directory, or /tmp
-  const allowedPrefixes = [
-    workspace,
-    sourcesDirectory,
-    agentTempDirectory,
-    "/tmp",
-  ].filter((p) => p) as string[];
+  // Allow only paths under workspace or agent temp directory
+  const allowedPrefixes = [workspace, agentTempDirectory].filter(
+    (p) => p,
+  ) as string[];
 
   const isWithinAllowedPath = allowedPrefixes.some((prefix) => {
     const relative = path.relative(prefix, absolutePath);
@@ -366,12 +428,12 @@ export async function run(): Promise<void> {
     const buildReason = tl.getVariable("Build.Reason");
     const isPullRequest = buildReason === "PullRequest";
 
-    // Get PR comment reporter setting (defaults to true for PR builds)
+    // Get PR comment reporter setting
     const enablePRComments = tl.getBoolInput("enablePRComments");
-    const shouldEnablePRComments = enablePRComments || isPullRequest;
+    const shouldEnablePRComments = enablePRComments;
 
-    if (isPullRequest) {
-      console.log("Pull Request build detected - PR comments will be enabled");
+    if (isPullRequest && !shouldEnablePRComments) {
+      console.log("Pull Request build detected - PR comments are disabled");
     }
 
     // Determine the full Docker image name with tag
@@ -436,14 +498,14 @@ export async function run(): Promise<void> {
     if (cacheDockerImage) {
       const dockerCachePathInput =
         tl.getInput("dockerCachePath") ||
-        `${tl.getVariable("Pipeline.Workspace") || "/tmp"}/docker-cache`;
+        `${tl.getVariable("Pipeline.Workspace") || tl.getVariable("Agent.TempDirectory") || process.cwd()}/docker-cache`;
 
       // Validate and sanitize the cache path
       dockerCachePath = validateDockerCachePath(dockerCachePathInput);
       if (!dockerCachePath) {
         tl.setResult(
           tl.TaskResult.Failed,
-          `Invalid Docker cache path: ${dockerCachePathInput}. Path must be within allowed directories (Pipeline.Workspace, Build.SourcesDirectory, Agent.TempDirectory, or /tmp) and must not contain path traversal sequences.`,
+          `Invalid Docker cache path: ${dockerCachePathInput}. Path must be within allowed directories (Pipeline.Workspace or Agent.TempDirectory) and must not contain path traversal sequences.`,
         );
         return;
       }
@@ -552,7 +614,9 @@ export async function run(): Promise<void> {
         ? "mega-linter-runner"
         : `mega-linter-runner@${runnerVersion}`;
 
-    console.log(`Running: npx ${npxPackage} ${args.join(" ")}`);
+    console.log(
+      `Running: npx --yes --package ${npxPackage} mega-linter-runner ${args.join(" ")}`,
+    );
 
     // Build environment variables for the mega-linter-runner process
     const execEnv: { [key: string]: string } = { ...process.env } as {
@@ -603,13 +667,21 @@ export async function run(): Promise<void> {
 
     // Use async exec for real-time streaming output
     const npxTool = tl.tool("npx");
-    npxTool.arg([npxPackage, ...args]);
+    npxTool.arg(["--yes", "--package", npxPackage, "mega-linter-runner", ...args]);
 
     const resultCode = await npxTool.exec({
       failOnStdErr: false,
-      silent: false,
+      silent: true,
       ignoreReturnCode: true,
       env: execEnv,
+      listeners: {
+        stdline: (line: string) => {
+          forwardMegaLinterLine(line);
+        },
+        errline: (line: string) => {
+          forwardMegaLinterLine(line, true);
+        },
+      },
     } as tr.IExecOptions);
 
     console.log(`MegaLinter execution completed with exit code: ${resultCode}`);

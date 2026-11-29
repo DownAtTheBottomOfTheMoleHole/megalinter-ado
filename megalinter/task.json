@@ -100,7 +100,7 @@
     },
     {
       "defaultValue": "false",
-      "helpMarkDown": "Enable Azure DevOps PR comment reporter to post linting results as comments on pull requests. When disabled, comments are still auto-enabled for PR builds (Build.Reason = 'PullRequest').",
+      "helpMarkDown": "Enable Azure DevOps PR comment reporter to post linting results as comments on pull requests.",
       "label": "Enable PR Comments",
       "name": "enablePRComments",
       "required": false,

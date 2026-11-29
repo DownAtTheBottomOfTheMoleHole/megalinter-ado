@@ -90,7 +90,7 @@ parameters:
   # Pull Request Options
   #~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
   - name: enablePRComments
-    displayName: Enable PR Comments (auto-enabled for PR builds)
+    displayName: Enable PR Comments
     type: boolean
     default: false
 
@@ -172,28 +172,43 @@ stages:
               echo "=============================================="
               echo ""
               echo "Core Settings:"
-              echo "  Flavor:          ${{ parameters.megalinterFlavor }}"
-              echo "  Version:         ${{ parameters.megalinterVersion }}"
-              echo "  Runner Version:  ${{ parameters.runnerVersion }}"
-              echo "  Path:            ${{ parameters.path }}"
+              echo "  Flavor:          $MEGALINTER_FLAVOR"
+              echo "  Version:         $MEGALINTER_VERSION"
+              echo "  Runner Version:  $RUNNER_VERSION"
+              echo "  Path:            $MEGALINTER_PATH"
               echo ""
               echo "Behavior Options:"
-              echo "  Fix:             ${{ parameters.fix }}"
-              echo "  Remove Container: ${{ parameters.removeContainer }}"
-              echo "  Show Help:       ${{ parameters.showHelp }}"
-              echo "  Install Config:  ${{ parameters.install }}"
+              echo "  Fix:             $FIX_ENABLED"
+              echo "  Remove Container: $REMOVE_CONTAINER"
+              echo "  Show Help:       $SHOW_HELP"
+              echo "  Install Config:  $INSTALL_CONFIG"
               echo ""
               echo "Advanced Options:"
-              echo "  Custom Image:    ${{ parameters.customImage }}"
-              echo "  Container Name:  ${{ parameters.containerName }}"
-              echo "  Env Vars:        ${{ parameters.envVars }}"
-              echo "  Config File:     ${{ parameters.configFile }}"
-              echo "  Reports Path:    ${{ parameters.reportsPath }}"
-              echo "  Disable Linters: ${{ parameters.disableLinters }}"
+              echo "  Custom Image:    $CUSTOM_IMAGE"
+              echo "  Container Name:  $CONTAINER_NAME"
+              echo "  Env Vars:        $ENV_VARS"
+              echo "  Config File:     $CONFIG_FILE"
+              echo "  Reports Path:    $REPORTS_PATH"
+              echo "  Disable Linters: $DISABLE_LINTERS"
               echo ""
               echo "Docker Image:      $(MEGALINTER_IMAGE)"
               echo "=============================================="
             displayName: Display Configuration
+            env:
+              MEGALINTER_FLAVOR: ${{ parameters.megalinterFlavor }}
+              MEGALINTER_VERSION: ${{ parameters.megalinterVersion }}
+              RUNNER_VERSION: ${{ parameters.runnerVersion }}
+              MEGALINTER_PATH: ${{ parameters.path }}
+              FIX_ENABLED: ${{ parameters.fix }}
+              REMOVE_CONTAINER: ${{ parameters.removeContainer }}
+              SHOW_HELP: ${{ parameters.showHelp }}
+              INSTALL_CONFIG: ${{ parameters.install }}
+              CUSTOM_IMAGE: ${{ parameters.customImage }}
+              CONTAINER_NAME: ${{ parameters.containerName }}
+              ENV_VARS: ${{ parameters.envVars }}
+              CONFIG_FILE: ${{ parameters.configFile }}
+              REPORTS_PATH: ${{ parameters.reportsPath }}
+              DISABLE_LINTERS: ${{ parameters.disableLinters }}
 
           # Optional: Cache Docker images for faster runs
           - ${{ if eq(parameters.useDockerCache, true) }}:

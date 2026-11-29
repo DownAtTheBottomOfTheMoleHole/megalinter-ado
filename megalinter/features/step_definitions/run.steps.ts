@@ -26,11 +26,13 @@ let getBoolInputStub: sinon.SinonStub;
 let npxExecCalled: boolean = false;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let capturedExecOptions: any = null;
+let capturedNpxArgs: string[] = [];
 
 Before(function () {
   sandbox = sinon.createSandbox();
   capturedExecOptions = null;
   npxExecCalled = false;
+  capturedNpxArgs = [];
 
   // Reset docker caching state
   dockerLoadCalled = false;
@@ -58,6 +60,7 @@ Before(function () {
         if (tool === "npx") {
           capturedExecOptions = options;
           npxExecCalled = true;
+          capturedNpxArgs = [...collectedArgs] as string[];
         }
         if (tool === "docker") {
           if (collectedArgs.includes("load")) {
@@ -156,6 +159,15 @@ Given("lint changed files only is enabled", async function () {
 
 Given("lint changed files only is disabled", async function () {
   getBoolInputStub.withArgs("lintChangedFilesOnly").returns(false);
+});
+
+Given("this is a pull request build", async function () {
+  const getVariable = tl.getVariable as sinon.SinonStub;
+  getVariable.withArgs("Build.Reason").returns("PullRequest");
+});
+
+Given("PR comments are disabled", async function () {
+  getBoolInputStub.withArgs("enablePRComments").returns(false);
 });
 
 When("the run function is called", async function () {
@@ -324,5 +336,29 @@ Then("the cache load should fail with a warning", function () {
     dockerLoadCalled,
     true,
     "Expected docker load to be called, but it was not.",
+  );
+});
+
+Then("PR comment reporter environment variables should not be set", function () {
+  assert.ok(capturedExecOptions, "Expected exec options to be captured.");
+  assert.ok(capturedExecOptions.env, "Expected env to be captured.");
+  assert.strictEqual(
+    capturedExecOptions.env["AZURE_COMMENT_REPORTER"],
+    undefined,
+    "Expected AZURE_COMMENT_REPORTER to be unset when PR comments are disabled.",
+  );
+  assert.strictEqual(
+    capturedExecOptions.env["SYSTEM_ACCESSTOKEN"],
+    undefined,
+    "Expected SYSTEM_ACCESSTOKEN to be unset when PR comments are disabled.",
+  );
+});
+
+Then("mega-linter-runner should be executed via npx package mode", function () {
+  assert.ok(npxExecCalled, "Expected npx exec to be called, but it was not.");
+  assert.deepStrictEqual(
+    capturedNpxArgs.slice(0, 4),
+    ["--yes", "--package", "mega-linter-runner", "mega-linter-runner"],
+    "Expected npx to run mega-linter-runner through --package mode.",
   );
 });

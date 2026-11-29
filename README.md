@@ -45,7 +45,7 @@ Configure MegaLinter using the Azure DevOps task assistant:
 | `flavor`               | MegaLinter flavor (all, javascript, python, security, etc.) | `all`                |
 | `release`              | Docker image tag (v9, latest, etc.)                         | `v9`                 |
 | `fix`                  | Auto-fix issues                                             | `false`              |
-| `enablePRComments`     | Post results as PR comments (auto-enabled for PR builds)    | `false`              |
+| `enablePRComments`     | Post results as PR comments                                  | `false`              |
 | `createFixPR`          | Create PR with fixes (when fix=true)                        | `true`               |
 | `path`                 | Directory to lint                                           | Pipeline workspace   |
 | `configFile`           | Path to .mega-linter.yml                                    | Auto-detected        |
