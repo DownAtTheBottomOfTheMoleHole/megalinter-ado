@@ -16,8 +16,8 @@
     "npm": ">=10.0.0"
   },
   "overrides": {
-    "minimatch": "11.0.19",
-    "tar": "8.1.10"
+    "minimatch": "11.0.20",
+    "tar": "8.1.12"
   },
   "keywords": [
     "mega-linter",
