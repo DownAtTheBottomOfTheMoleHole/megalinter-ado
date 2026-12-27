@@ -12,12 +12,13 @@
     "@eslint/js": "10.0.1",
     "@types/node": "26.6.10",
     "@types/sinon": "22.0.2",
+    "@typescript/native": "npm:typescript@7.1.2",
     "eslint": "10.17.0",
     "nyc": "18.0.0",
     "prettier": "3.10.3",
     "sinon": "22.1.0",
     "ts-node": "10.9.2",
-    "typescript": "7.1.2",
+    "typescript": "npm:@typescript/typescript6@6.0.2",
     "typescript-eslint": "8.74.0"
   },
   "engines": {
@@ -31,7 +32,7 @@
   },
   "scripts": {
     "audit": "npm audit",
-    "build": "cd megalinter && tsc",
+    "build": "node node_modules/@typescript/native/bin/tsc -p megalinter --module Node16 --moduleResolution Node16",
     "build:native": "npm --prefix megalinter run build:native",
     "clean": "rm -rf node_modules/ && rm -rf build/",
     "coverage": "nyc cucumber-js --config megalinter/cucumber.js",
